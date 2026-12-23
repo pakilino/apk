@@ -177,7 +177,7 @@ class MainActivity : Activity() {
     private data class Child(val uri: Uri, val name: String, val size: Long, val isDirectory: Boolean)
 
     private fun queryChildren(parent: Uri): List<Child>? {
-        val documentId = DocumentsContract.getTreeDocumentId(parent)
+        val documentId = DocumentsContract.getDocumentId(parent)
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(parent, documentId)
         val result = mutableListOf<Child>()
         val projection = arrayOf(
