@@ -1,33 +1,36 @@
 # Pakilino Cleaner
 
-A lightweight, privacy-first Android storage cleaner built with Kotlin and Jetpack Compose.
+A small, privacy-first Android storage utility written in Kotlin.
 
-## Project status
+## Dependencies
 
-Phase 1 — Android project foundation.
+The application has **no third-party runtime libraries**. The UI, storage overview, folder picker, scanning, and deletion use Android framework APIs. Kotlin and the Android Gradle build tools are required to compile the APK.
 
-## Design principles
+## Current functionality
 
-- No root access, accounts, ads, analytics, or network dependency.
-- Only inspect locations the app is authorized to access.
-- Never attempt to delete Android-protected files or another app's private data.
-- Treat APKs, duplicates, large files, and ambiguous residual files as review-only.
-- Require explicit user selection and confirmation before deleting user files.
-- Verify deletion results before reporting reclaimed storage.
+- Shows available and total device storage using Android's StatFs API.
+- Clears only Pakilino Cleaner's own cache after confirmation.
+- Lets the user choose a folder through Android's Storage Access Framework.
+- Scans the chosen folder for a limited set of possible temporary-file names and extensions.
+- Leaves every scan result unselected until the user reviews and selects it.
+- Requires a second confirmation before deletion.
+- Counts only successful document deletions in the result.
 
-## Platform
+## Safety and platform limits
 
-- Kotlin
-- Jetpack Compose
-- MVVM
-- Kotlin Coroutines
-- Gradle Kotlin DSL
-- Minimum Android API 26 (Android 8.0)
+- No root access, accounts, ads, analytics, network access, or background services.
+- Does not access another app's private data or attempt to bypass Android storage protections.
+- Does not request unrestricted all-files access.
+- APKs, duplicates, large files, and ambiguous residual files are not automatically deleted.
+- A file extension is only a clue; users must decide whether a candidate is safe to remove.
+- Some storage providers may restrict listing or deletion. Failed operations are reported as failures.
 
 ## Build
 
-Open this repository in the latest stable Android Studio and allow Gradle sync. The Android Gradle wrapper will be added with the first verified local Android build environment. Build a debug APK with `gradle :app:assembleDebug` when Gradle and the Android SDK are installed.
+Open the project in Android Studio with the Android SDK installed. Build with:
 
-## Important Android limitation
+```sh
+gradle :app:assembleDebug
+```
 
-Regular Android apps cannot clear other apps' private cache directories or protected system files. This app will provide safe guidance to Android Settings for those operations rather than bypassing platform protections.
+Minimum Android version: Android 8.0 (API 26).
