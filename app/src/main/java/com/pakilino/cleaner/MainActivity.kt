@@ -19,7 +19,6 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
-import java.security.MessageDigest
 import java.util.ArrayDeque
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -350,11 +349,6 @@ class MainActivity : Activity() {
             .setMessage("Results are grouped by type. Nothing is preselected. Personal files are shown for analysis only; select only items you intentionally want to remove.")
             .setView(scroll)
             .setNegativeButton("Close", null)
-            .setNeutralButton("Select possible junk") { _, _ ->
-                checks.filter { (it.tag as? Candidate)?.category == "Possible temporary files" }
-                    .forEach { it.isChecked = true }
-                showSelectionDialog(checks)
-            }
             .setPositiveButton("Continue") { _, _ -> showSelectionDialog(checks) }
             .show()
     }
