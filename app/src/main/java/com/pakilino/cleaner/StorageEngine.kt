@@ -1,10 +1,12 @@
 package com.pakilino.cleaner
 
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.database.Cursor
 import java.security.MessageDigest
 import java.util.ArrayDeque
@@ -63,6 +65,82 @@ class StorageEngine(private val resolver: ContentResolver) {
     fun storageSnapshot(): StorageSnapshot {
         val stats = StatFs(Environment.getDataDirectory().absolutePath)
         return StorageSnapshot(stats.totalBytes, stats.availableBytes)
+    }
+
+    /**
+     * Scans Android's shared-storage MediaStore index without asking the user to
+     * choose a folder. Results are read-only here: Android may require a separate
+     * system approval before deleting items that this app does not own.
+     */
+    fun scanSharedStorage(
+        isCancelled: () -> Boolean,
+        onProgress: (ScanProgress) -> Unit
+    ): ScanReport {
+        val results = mutableListOf<FileEntry>()
+        var files = 0
+        var inaccessible = 0
+        var truncated = false
+        val collection = MediaStore.Files.getContentUri("external")
+        val projection = arrayOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.Files.FileColumns.DISPLAY_NAME,
+            MediaStore.Files.FileColumns.SIZE,
+            MediaStore.Files.FileColumns.MIME_TYPE
+        )
+        try {
+            resolver.query(
+                collection, projection, null, null,
+                "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC"
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)
+                val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    if (isCancelled()) break
+                    if (results.size >= MAX_RESULTS) {
+                        truncated = true
+                        break
+                    }
+                    val id = cursor.getLong(idCol)
+                    val name = cursor.getString(nameCol) ?: "Unnamed item"
+                    val size = if (cursor.isNull(sizeCol)) 0L else cursor.getLong(sizeCol).coerceAtLeast(0)
+                    val mime = if (cursor.isNull(mimeCol)) "application/octet-stream" else cursor.getString(mimeCol)
+                    val protection = protectedFileReason(name)
+                    results.add(
+                        FileEntry(
+                            uri = ContentUris.withAppendedId(collection, id),
+                            name = name,
+                            size = size,
+                            mimeType = mime,
+                            category = if (protection != null) "Protected backups and app packages" else categoryFor(name, mime),
+                            isDirectory = false,
+                            canDelete = false,
+                            possibleJunk = looksTemporary(name),
+                            large = size >= LARGE_FILE_BYTES,
+                            protectedReason = protection
+                        )
+                    )
+                    files++
+                    if (files % 100 == 0) onProgress(ScanProgress(0, files))
+                }
+            } ?: run { inaccessible++ }
+        } catch (_: SecurityException) {
+            inaccessible++
+        } catch (_: Exception) {
+            inaccessible++
+        }
+        onProgress(ScanProgress(0, files))
+        return ScanReport(
+            entries = results,
+            directoriesVisited = 0,
+            filesVisited = files,
+            inaccessibleDirectories = inaccessible,
+            emptyDirectories = 0,
+            duplicateFiles = 0,
+            truncated = truncated,
+            cancelled = isCancelled()
+        )
     }
 
     fun listChildren(parent: Uri): List<FileEntry> {
