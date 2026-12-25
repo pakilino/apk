@@ -37,7 +37,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         engine = StorageEngine(contentResolver)
         storageRoots = getPreferences(MODE_PRIVATE)
-            .getStringSet(KEY_TREES, emptySet())
+            .getStringSet(KEY_TREES, mutableSetOf<String>())
             .orEmpty()
             .mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
         buildScreen()
