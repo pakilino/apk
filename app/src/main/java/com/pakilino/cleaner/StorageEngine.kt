@@ -24,7 +24,8 @@ data class FileEntry(
     val canDelete: Boolean,
     val duplicateGroup: String? = null,
     val possibleJunk: Boolean = false,
-    val large: Boolean = false
+    val large: Boolean = false,
+    val protectedReason: String? = null
 )
 
 data class ScanProgress(val directories: Int, val files: Int)
@@ -54,7 +55,9 @@ class StorageEngine(private val resolver: ContentResolver) {
         val uri: Uri,
         val depth: Int,
         val name: String,
-        val canDelete: Boolean
+        val canDelete: Boolean,
+        val protectedAncestor: Boolean = false,
+        val trashAncestor: Boolean = false
     )
 
     fun storageSnapshot(): StorageSnapshot {
@@ -117,7 +120,7 @@ class StorageEngine(private val resolver: ContentResolver) {
         val results = mutableListOf<FileEntry>()
         val filesForHash = mutableListOf<FileEntry>()
         val queue = ArrayDeque<Node>()
-        queue.add(Node(tree, 0, "Selected folder", false))
+        queue.add(Node(tree, 0, "Storage root", false))
         var dirs = 0
         var files = 0
         var inaccessible = 0
@@ -151,7 +154,8 @@ class StorageEngine(private val resolver: ContentResolver) {
                 emptyDirs++
                 results.add(
                     FileEntry(node.uri, node.name, 0L, DocumentsContract.Document.MIME_TYPE_DIR,
-                        "Empty folders", true, node.canDelete)
+                        "Empty folders", true, node.canDelete && !node.protectedAncestor,
+                        protectedReason = if (node.protectedAncestor) "Inside a backup folder" else null)
                 )
             }
             for (child in children) {
@@ -160,10 +164,23 @@ class StorageEngine(private val resolver: ContentResolver) {
                     break
                 }
                 if (child.isDirectory) {
-                    queue.add(Node(child.uri, node.depth + 1, child.name, child.canDelete))
+                    queue.add(Node(
+                        child.uri, node.depth + 1, child.name, child.canDelete,
+                        node.protectedAncestor || isBackupDirectory(child.name),
+                        node.trashAncestor || isTrashDirectory(child.name)
+                    ))
                 } else {
                     files++
+                    val protection = if (node.protectedAncestor) "Inside a backup folder"
+                        else protectedFileReason(child.name)
                     val entry = child.copy(
+                        category = when {
+                            protection != null -> "Protected backups and app packages"
+                            node.trashAncestor -> "Recycle-bin candidates"
+                            else -> child.category
+                        },
+                        canDelete = child.canDelete && protection == null,
+                        protectedReason = protection,
                         possibleJunk = looksTemporary(child.name),
                         large = child.size >= LARGE_FILE_BYTES
                     )
@@ -246,6 +263,30 @@ class StorageEngine(private val resolver: ContentResolver) {
         return DocumentsContract.deleteDocument(resolver, entry.uri)
     }
 
+    private fun isBackupDirectory(name: String): Boolean {
+        val lower = name.lowercase(Locale.ROOT)
+        return lower.contains("backup") || lower == "titaniumbackup" ||
+            lower == "swiftbackup" || lower == "smart switch"
+    }
+
+    private fun isTrashDirectory(name: String): Boolean {
+        val lower = name.lowercase(Locale.ROOT)
+        return lower in setOf(".trash", "trash", ".trashed", "recycle", "recycle bin", "\\$recycle.bin")
+    }
+
+    private fun protectedFileReason(name: String): String? {
+        val lower = name.lowercase(Locale.ROOT)
+        return when {
+            lower.endsWith(".apk") || lower.endsWith(".apks") ||
+                lower.endsWith(".xapk") || lower.endsWith(".aab") ->
+                "Application installation package"
+            lower.endsWith(".obb") -> "Application expansion data"
+            lower.contains("backup") || lower.endsWith(".bak") ||
+                lower.endsWith(".backup") || lower.endsWith(".ab") ->
+                "Backup file"
+            else -> null
+        }
+    }
     private fun looksTemporary(name: String): Boolean {
         val lower = name.lowercase(Locale.ROOT)
         return lower.endsWith(".tmp") || lower.endsWith(".temp") ||
