@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
@@ -74,6 +75,7 @@ class MainActivity : Activity() {
         scanCard.addView(actionButton("Add another storage location (SD card)") {
             requestStorageAccess(false)
         })
+        scanCard.addView(actionButton("Review installed apps") { showInstalledApps() })
         scanCard.addView(actionButton("Cancel scan") { cancelScan() })
         scanCard.addView(actionButton("Review scan results") { reviewResults() })
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -245,6 +247,30 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun showInstalledApps() {
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = packageManager.queryIntentActivities(launcherIntent, 0)
+            .sortedBy { it.loadLabel(packageManager).toString().lowercase(Locale.ROOT) }
+        if (apps.isEmpty()) {
+            statusText.text = "Android did not expose any launchable apps to this cleaner."
+            return
+        }
+        val labels = apps.map {
+            "${it.loadLabel(packageManager)}\\nOpen Android settings to review its storage and cache."
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Installed apps visible to Android (${apps.size})")
+            .setItems(labels) { _, which ->
+                val packageName = apps[which].activityInfo.packageName
+                startActivity(Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName")
+                ))
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun cancelScan() {
