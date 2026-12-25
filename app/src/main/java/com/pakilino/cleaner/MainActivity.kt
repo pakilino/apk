@@ -1,10 +1,13 @@
 package com.pakilino.cleaner
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -184,8 +187,14 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun startScan() {
+    private fun startScan(afterPermissionResult: Boolean = false) {
         if (scanRunning) return
+        if (!afterPermissionResult && !hasSharedMediaPermission()) {
+            val permissions = if (Build.VERSION.SDK_INT >= 34) arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) else if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+            requestPermissions(permissions, REQUEST_MEDIA_PERMISSION)
+            statusText.text = "Allow shared-storage access to improve scan coverage. No folder needs to be selected."
+            return
+        }
          cancelled.set(false)
         scanRunning = true
         latestReport = null
@@ -247,6 +256,18 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+
+    private fun hasSharedMediaPermission(): Boolean {
+        val permissions = if (Build.VERSION.SDK_INT >= 34) listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) else if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO) else listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        return permissions.any { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+    }
+
+    @Deprecated("Uses platform permission callback to remain dependency-free")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_MEDIA_PERMISSION) startScan(afterPermissionResult = true)
     }
 
     private fun showInstalledApps() {
@@ -388,6 +409,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_TREE = 4102
+        private const val REQUEST_MEDIA_PERMISSION = 4103
         private const val KEY_TREES = "granted_storage_roots"
     }
 }
