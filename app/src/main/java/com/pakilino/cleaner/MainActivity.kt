@@ -1,285 +1,396 @@
 package com.pakilino.cleaner
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.os.Bundle
-import android.os.StatFs
-import android.provider.DocumentsContract
+import android.content.pm.PackageManager
 import android.net.Uri
-import android.database.Cursor
-import android.graphics.Typeface
-import android.view.Gravity
+import android.os.Bundle
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
-import java.util.ArrayDeque
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : Activity() {
-    private lateinit var root: LinearLayout
     private lateinit var storageText: TextView
     private lateinit var statusText: TextView
-    private var selectedTree: Uri? = null
-    private val candidates = mutableListOf<Candidate>()
-
-    private data class Candidate(val uri: Uri, val name: String, val size: Long)
+    private lateinit var progressText: TextView
+    private lateinit var progressBar: ProgressBar
+    private val worker = Executors.newSingleThreadExecutor()
+    private val handler = Handler(Looper.getMainLooper())
+    private val cancelled = AtomicBoolean(false)
+    private lateinit var engine: StorageEngine
+    private var storageRoots: List<Uri> = emptyList()
+    private var latestReport: ScanReport? = null
+    private var scanRunning = false
+    private var scanAfterGrant = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        selectedTree = getPreferences(MODE_PRIVATE).getString(KEY_TREE, null)?.let(Uri::parse)
+        engine = StorageEngine(contentResolver)
+        storageRoots = getPreferences(MODE_PRIVATE)
+            .getStringSet(KEY_TREES, mutableSetOf<String>())
+            .orEmpty()
+            .mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
         buildScreen()
         refreshStorage()
     }
 
+    override fun onDestroy() {
+        cancelled.set(true)
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+
     private fun buildScreen() {
         val scroll = ScrollView(this)
-        root = LinearLayout(this).apply {
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(28), dp(22), dp(24))
+            setPadding(dp(20), dp(24), dp(20), dp(24))
+            setBackgroundColor(0xFFF5F7FA.toInt())
         }
         scroll.addView(root)
         setContentView(scroll)
 
-        root.addView(label("Pakilino Cleaner", 26, true))
-        root.addView(label("A simple cleaner that uses Android's built-in storage tools.", 15))
-        storageText = label("Checking storage…", 16, true)
-        storageText.setPadding(0, dp(22), 0, dp(12))
-        root.addView(storageText)
+        root.addView(text("Pakilino Cleaner", 28, true, 0xFF14213D.toInt()))
+        root.addView(text("Analyse accessible device storage and review every cleanup before deletion.", 14, false, 0xFF526071.toInt()))
 
-        addButton("Refresh storage") { refreshStorage() }
-        addButton("Clear this app's cache") {
-            AlertDialog.Builder(this)
-                .setTitle("Clear app cache?")
-                .setMessage("This removes temporary files belonging only to Pakilino Cleaner. It does not clear other apps' data.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Clear") { _, _ -> clearOwnCache() }
-                .show()
+        val storageCard = card()
+        storageText = text("Checking storage…", 16, true, 0xFF14213D.toInt())
+        storageCard.addView(storageText)
+        storageCard.addView(actionButton("Refresh storage") { refreshStorage() })
+        root.addView(storageCard)
+
+        root.addView(sectionTitle("Device scan"))
+        val scanCard = card()
+        scanCard.addView(actionButton("Scan device storage") { startScan() })
+        scanCard.addView(actionButton("Optional: add another storage location (SD card)") {
+            requestStorageAccess(false)
+        })
+        scanCard.addView(actionButton("Review installed apps") { showInstalledApps() })
+        scanCard.addView(actionButton("Cancel scan") { cancelScan() })
+        scanCard.addView(actionButton("Review scan results") { reviewResults() })
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = View.GONE
         }
-        addButton("Choose a folder to scan") { chooseFolder() }
-        addButton("Scan chosen folder") { scanChosenFolder() }
-        addButton("Review and delete selected files") { reviewCandidates() }
+        scanCard.addView(progressBar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(8)
+        ).apply { topMargin = dp(12) })
+        progressText = text("", 12, false, 0xFF526071.toInt())
+        scanCard.addView(progressText)
+        root.addView(scanCard)
 
-        statusText = label("No folder selected. Choose a folder you want to inspect.", 14)
-        statusText.setPadding(0, dp(18), 0, 0)
-        root.addView(statusText)
-        root.addView(label(
-            "Safety: Android protects other apps' private cache and system files. This app will not bypass those protections. Files found in your chosen folder are never deleted without your selection and confirmation.",
-            13
-        ).apply { setPadding(0, dp(22), 0, 0) })
+        root.addView(sectionTitle("Scan status"))
+        val statusCard = card()
+        statusText = text(
+            "Automatic shared-storage scan is available. ${storageRoots.size} optional folder location(s) saved.",
+            14, false, 0xFF263445.toInt()
+        )
+        statusCard.addView(statusText)
+        root.addView(statusCard)
+
+        root.addView(text(
+            "The scan starts without folder selection using Android's shared-storage index. You may optionally add an SD card or extra folder. Android still restricts protected system folders and other apps' private cache directories; inaccessible areas are reported, not counted as clean.",
+            12, false, 0xFF526071.toInt()
+        ).apply { setPadding(dp(2), dp(14), dp(2), 0) })
     }
 
-    private fun label(text: String, size: Int, bold: Boolean = false): TextView =
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        setBackgroundColor(0xFFFFFFFF.toInt())
+        elevation = dp(2).toFloat()
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) }
+    }
+
+    private fun text(value: String, size: Int, bold: Boolean, color: Int): TextView =
         TextView(this).apply {
-            this.text = text
+            text = value
             textSize = size.toFloat()
-            setTextColor(0xFF202124.toInt())
-            if (bold) setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, dp(6), 0, dp(6))
+            setTextColor(color)
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(5), 0, dp(5))
         }
 
-    private fun addButton(text: String, action: () -> Unit) {
-        val button = Button(this).apply {
-            this.text = text
+    private fun sectionTitle(value: String) = text(value, 18, true, 0xFF14213D.toInt()).apply {
+        setPadding(0, dp(20), 0, dp(2))
+    }
+
+    private fun actionButton(value: String, action: () -> Unit): Button =
+        Button(this).apply {
+            text = value
             isAllCaps = false
             setOnClickListener { action() }
         }
-        root.addView(button, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(8) })
-    }
 
     private fun refreshStorage() {
         try {
-            val stats = StatFs(filesDir.absolutePath)
-            val total = stats.totalBytes
-            val free = stats.availableBytes
-            storageText.text = "Device storage\nAvailable: ${formatBytes(free)}\nTotal: ${formatBytes(total)}"
+            val snapshot = engine.storageSnapshot()
+            storageText.text = "Internal storage volume\nUsed: ${formatBytes(snapshot.used)}\nAvailable: ${formatBytes(snapshot.available)}\nTotal: ${formatBytes(snapshot.total)}"
         } catch (_: Exception) {
-            storageText.text = "Storage information is unavailable on this device."
+            storageText.text = "Internal storage information is unavailable."
         }
     }
 
-    private fun clearOwnCache() {
-        val before = directorySize(cacheDir)
-        val success = deleteContents(cacheDir)
-        val after = directorySize(cacheDir)
-        val recovered = (before - after).coerceAtLeast(0)
-        statusText.text = if (success) {
-            "App cache cleared. Verified space difference: ${formatBytes(recovered)}."
-        } else {
-            "Some app-cache files could not be removed. Verified space difference: ${formatBytes(recovered)}."
-        }
-        refreshStorage()
-    }
-
-    private fun chooseFolder() {
+    private fun requestStorageAccess(startAfter: Boolean) {
+        if (scanRunning) return
+        scanAfterGrant = startAfter
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
                 Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
                 Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
-        startActivityForResult(intent, REQUEST_TREE)
+        try {
+            startActivityForResult(intent, REQUEST_TREE)
+        } catch (_: Exception) {
+            statusText.text = "Android could not open the storage-access screen."
+        }
     }
 
     @Deprecated("Uses the platform activity result contract to remain dependency-free")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_TREE || resultCode != RESULT_OK) return
+        if (requestCode != REQUEST_TREE || resultCode != RESULT_OK) {
+            scanAfterGrant = false
+            return
+        }
         val uri = data?.data ?: return
         val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         try {
             contentResolver.takePersistableUriPermission(uri, flags)
-            selectedTree = uri
-            getPreferences(MODE_PRIVATE).edit().putString(KEY_TREE, uri.toString()).apply()
-            candidates.clear()
-            statusText.text = "Folder selected. Scan it to find reviewable temporary files."
+            storageRoots = (storageRoots + uri).distinctBy { it.toString() }
+            getPreferences(MODE_PRIVATE).edit()
+                .putStringSet(KEY_TREES, storageRoots.map { it.toString() }.toSet())
+                .apply()
+            statusText.text = "Storage location added. ${storageRoots.size} location(s) are available."
+            val shouldScan = scanAfterGrant
+            scanAfterGrant = false
+            if (shouldScan) startScan()
         } catch (_: SecurityException) {
-            statusText.text = "Android did not grant lasting access to that folder. Please choose it again."
+            scanAfterGrant = false
+            statusText.text = "Android did not grant persistent storage access. No files were changed."
         }
     }
 
-    private fun scanChosenFolder() {
-        val tree = selectedTree
-        if (tree == null) {
-            statusText.text = "Choose a folder first."
+    private fun startScan(afterPermissionResult: Boolean = false) {
+        if (scanRunning) return
+        if (!afterPermissionResult && !hasSharedMediaPermission()) {
+            val permissions = if (Build.VERSION.SDK_INT >= 34) arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) else if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+            requestPermissions(permissions, REQUEST_MEDIA_PERMISSION)
+            statusText.text = "Allow shared-storage access to improve scan coverage. No folder needs to be selected."
             return
         }
-        candidates.clear()
-        try {
-            val queue = ArrayDeque<Pair<Uri, Int>>()
-            queue.add(tree to 0)
-            var visited = 0
-            while (queue.isNotEmpty() && visited < MAX_SCAN_ITEMS) {
-                val (directory, depth) = queue.removeFirst()
-                visited++
-                if (depth > MAX_DEPTH) continue
-                val children = queryChildren(directory) ?: continue
-                for (child in children) {
-                    if (child.isDirectory) {
-                        queue.add(child.uri to depth + 1)
-                    } else if (isTemporaryCandidate(child.name)) {
-                        candidates.add(Candidate(child.uri, child.name, child.size))
+         cancelled.set(false)
+        scanRunning = true
+        latestReport = null
+        progressBar.visibility = View.VISIBLE
+        progressBar.isIndeterminate = true
+        progressText.text = "Preparing automatic shared-storage scan…"
+        statusText.text = "Scanning accessible shared storage. No folder selection is required."
+        val roots = storageRoots
+        worker.execute {
+            val reports = mutableListOf<ScanReport>()
+            try {
+                reports.add(engine.scanSharedStorage({ cancelled.get() }) { progress ->
+                    handler.post {
+                        progressText.text = "Shared storage · Files indexed: ${progress.files}"
                     }
+                })
+                roots.forEachIndexed { index, tree ->
+                    if (cancelled.get()) return@forEachIndexed
+                    val report = engine.scan(tree, { cancelled.get() }) { progress ->
+                        handler.post {
+                            progressText.text = "Optional location ${index + 1}/${roots.size} · Folders: ${progress.directories} · Files: ${progress.files}"
+                        }
+                    }
+                    reports.add(report)
+                }
+            } catch (error: Exception) {
+                handler.post {
+                    scanRunning = false
+                    progressBar.visibility = View.GONE
+                    statusText.text = "Scan could not finish: ${error.message ?: "storage provider error"}"
+                }
+                return@execute
+            }
+            val combined = ScanReport(
+                entries = reports.flatMap { it.entries }.distinctBy { it.uri.toString() },
+                directoriesVisited = reports.sumOf { it.directoriesVisited },
+                filesVisited = reports.sumOf { it.filesVisited },
+                inaccessibleDirectories = reports.sumOf { it.inaccessibleDirectories },
+                emptyDirectories = reports.sumOf { it.emptyDirectories },
+                duplicateFiles = reports.sumOf { it.duplicateFiles },
+                truncated = reports.any { it.truncated },
+                cancelled = cancelled.get() || reports.any { it.cancelled }
+            )
+            handler.post {
+                scanRunning = false
+                latestReport = combined
+                progressBar.visibility = View.GONE
+                progressText.text = "Indexed ${combined.filesVisited} shared-storage files and checked ${combined.directoriesVisited} folders in ${roots.size} optional location(s)."
+                val protected = combined.entries.count { it.protectedReason != null }
+                val junk = combined.entries.count { it.possibleJunk }
+                val trash = combined.entries.count { it.category == "Recycle-bin candidates" }
+                statusText.text = buildString {
+                    append(if (combined.cancelled) "Scan cancelled. " else "Scan complete. ")
+                    append("${combined.entries.size} items found; ${formatBytes(combined.entries.sumOf { it.size })} represented; ")
+                    append("$junk possible temporary files; $trash recycle-bin candidates; ")
+                    append("$protected protected backup/package items; ${combined.emptyDirectories} empty folders; ")
+                    append("${combined.duplicateFiles} duplicate entries; ${combined.inaccessibleDirectories} inaccessible folders.")
+                    if (combined.truncated) append(" Scan limits reached; results are incomplete.")
                 }
             }
-            statusText.text = "Scan complete. ${candidates.size} possible temporary file(s) found. Review before deleting."
-        } catch (_: SecurityException) {
-            statusText.text = "Access was revoked. Choose the folder again and retry."
-        } catch (_: Exception) {
-            statusText.text = "The folder could not be fully scanned. Check access and try again."
         }
     }
 
-    private data class Child(val uri: Uri, val name: String, val size: Long, val isDirectory: Boolean)
 
-    private fun queryChildren(parent: Uri): List<Child>? {
-        val documentId = DocumentsContract.getDocumentId(parent)
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(parent, documentId)
-        val result = mutableListOf<Child>()
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_SIZE,
-            DocumentsContract.Document.COLUMN_MIME_TYPE
-        )
-        contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor: Cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            val sizeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_SIZE)
-            val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-            while (cursor.moveToNext()) {
-                val id = cursor.getString(idCol) ?: continue
-                val name = cursor.getString(nameCol) ?: "Unnamed file"
-                val size = if (cursor.isNull(sizeCol)) 0L else cursor.getLong(sizeCol).coerceAtLeast(0)
-                val mime = cursor.getString(mimeCol)
-                val uri = DocumentsContract.buildDocumentUriUsingTree(parent, id)
-                result.add(Child(uri, name, size, mime == DocumentsContract.Document.MIME_TYPE_DIR))
-            }
-        }
-        return result
+    private fun hasSharedMediaPermission(): Boolean {
+        val permissions = if (Build.VERSION.SDK_INT >= 34) listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) else if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO) else listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        return permissions.any { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
     }
 
-    private fun isTemporaryCandidate(name: String): Boolean {
-        val lower = name.lowercase(Locale.ROOT)
-        return lower.endsWith(".tmp") || lower.endsWith(".temp") ||
-            lower.endsWith(".cache") || lower == "thumbs.db"
+    @Deprecated("Uses platform permission callback to remain dependency-free")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_MEDIA_PERMISSION) startScan(afterPermissionResult = true)
     }
 
-    private fun reviewCandidates() {
-        if (candidates.isEmpty()) {
-            statusText.text = "There are no scan results to review."
+    private fun showInstalledApps() {
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = packageManager.queryIntentActivities(launcherIntent, 0)
+            .sortedBy { it.loadLabel(packageManager).toString().lowercase(Locale.ROOT) }
+        if (apps.isEmpty()) {
+            statusText.text = "Android did not expose any launchable apps to this cleaner."
             return
         }
-        val checks = candidates.map { candidate ->
-            CheckBox(this).apply {
-                text = "${candidate.name}  (${formatBytes(candidate.size)})"
-                isChecked = false
-                tag = candidate
-                setPadding(dp(8), dp(5), dp(8), dp(5))
-            }
-        }
-        val list = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            checks.forEach { addView(it) }
-        }
-        val scroll = ScrollView(this).apply { addView(list) }
+        val labels = apps.map {
+            "${it.loadLabel(packageManager)}\nOpen Android settings to review its storage and cache."
+        }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("Review possible temporary files")
-            .setMessage("Nothing is preselected. Only tick files you recognize and want to remove.")
+            .setTitle("Installed apps visible to Android (${apps.size})")
+            .setItems(labels) { _, which ->
+                val packageName = apps[which].activityInfo.packageName
+                startActivity(Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName")
+                ))
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun cancelScan() {
+        if (!scanRunning) {
+            statusText.text = "No scan is currently running."
+            return
+        }
+        cancelled.set(true)
+        statusText.text = "Cancelling scan…"
+    }
+
+    private fun reviewResults() {
+        val report = latestReport
+        if (report == null || report.entries.isEmpty()) {
+            statusText.text = "No scan results are available to review."
+            return
+        }
+        val sorted = report.entries.sortedWith(
+            compareBy<FileEntry> { it.category }
+                .thenByDescending { it.duplicateGroup != null }
+                .thenByDescending { it.possibleJunk }
+                .thenBy { it.name.lowercase(Locale.ROOT) }
+        )
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val checks = mutableListOf<CheckBox>()
+        var lastCategory = ""
+        sorted.forEach { entry ->
+            if (entry.category != lastCategory) {
+                container.addView(text(entry.category, 15, true, 0xFF14213D.toInt()))
+                lastCategory = entry.category
+            }
+            val annotations = buildList {
+                if (entry.possibleJunk) add("possible temporary file")
+                if (entry.large) add("large file")
+                if (entry.duplicateGroup != null) add("duplicate")
+                if (entry.protectedReason != null) add("PROTECTED: ${entry.protectedReason}")
+                if (!entry.canDelete) add("deletion unavailable")
+            }
+            val line = if (entry.isDirectory) entry.name else
+                "${entry.name} · ${formatBytes(entry.size)}" +
+                    if (annotations.isEmpty()) "" else "\n" + annotations.joinToString(" · ")
+            val check = CheckBox(this).apply {
+                text = line
+                isChecked = false
+                isEnabled = entry.canDelete && entry.protectedReason == null
+                tag = entry
+                setPadding(dp(4), dp(3), dp(4), dp(3))
+            }
+            checks.add(check)
+            container.addView(check)
+        }
+        val scroll = ScrollView(this).apply { addView(container) }
+        AlertDialog.Builder(this)
+            .setTitle("Review ${sorted.size} scan items")
+            .setMessage("Nothing is selected automatically. Backups and application packages are protected. Review every item before selecting it for deletion.")
             .setView(scroll)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Delete selected") { _, _ ->
-                val selected = checks.filter { it.isChecked }.mapNotNull { it.tag as? Candidate }
+            .setNegativeButton("Close", null)
+            .setPositiveButton("Continue") { _, _ ->
+                val selected = checks.filter { it.isChecked }.mapNotNull { it.tag as? FileEntry }
                 confirmDeletion(selected)
             }
             .show()
     }
 
-    private fun confirmDeletion(selected: List<Candidate>) {
-        if (selected.isEmpty()) {
-            statusText.text = "No files selected. Nothing was deleted."
+    private fun confirmDeletion(selected: List<FileEntry>) {
+        val safeSelection = selected.filter { it.canDelete && it.protectedReason == null }
+        if (safeSelection.isEmpty()) {
+            statusText.text = "No eligible items selected. Nothing was deleted."
             return
         }
         AlertDialog.Builder(this)
             .setTitle("Confirm deletion")
-            .setMessage("Delete ${selected.size} selected file(s) from the folder you chose? This cannot always be undone.")
-            .setNegativeButton("Keep files", null)
-            .setPositiveButton("Delete") { _, _ -> deleteSelected(selected) }
+            .setMessage("Delete ${safeSelection.size} selected item(s)? This may not be reversible. Protected backups and application packages are excluded.")
+            .setNegativeButton("Keep items", null)
+            .setPositiveButton("Delete") { _, _ -> deleteSelected(safeSelection) }
             .show()
     }
 
-    private fun deleteSelected(selected: List<Candidate>) {
-        var deleted = 0
-        var bytes = 0L
-        for (candidate in selected) {
-            try {
-                if (DocumentsContract.deleteDocument(contentResolver, candidate.uri)) {
-                    deleted++
-                    bytes += candidate.size
+    private fun deleteSelected(selected: List<FileEntry>) {
+        worker.execute {
+            var deleted = 0
+            var failed = 0
+            var bytes = 0L
+            selected.forEach { entry ->
+                try {
+                    if (entry.protectedReason == null && engine.delete(entry)) {
+                        deleted++
+                        bytes += entry.size
+                    } else failed++
+                } catch (_: Exception) {
+                    failed++
                 }
-            } catch (_: Exception) {
-                // A failed or revoked deletion is not counted.
+            }
+            handler.post {
+                latestReport = null
+                statusText.text = "Cleaning report: $deleted removed, $failed failed. Estimated size represented by successful removals: ${formatBytes(bytes)}."
+                refreshStorage()
             }
         }
-        candidates.removeAll(selected.toSet())
-        statusText.text = "Deletion result: $deleted of ${selected.size} file(s) removed. Estimated bytes represented by successful removals: ${formatBytes(bytes)}."
-        refreshStorage()
-    }
-
-    private fun directorySize(directory: java.io.File): Long =
-        directory.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-
-    private fun deleteContents(directory: java.io.File): Boolean {
-        var success = true
-        directory.listFiles()?.forEach { file ->
-            val removed = if (file.isDirectory) deleteContents(file) && file.delete() else file.delete()
-            if (!removed && file.exists()) success = false
-        }
-        return success
     }
 
     private fun formatBytes(bytes: Long): String {
@@ -298,8 +409,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_TREE = 4102
-        private const val KEY_TREE = "selected_tree_uri"
-        private const val MAX_SCAN_ITEMS = 10000
-        private const val MAX_DEPTH = 20
+        private const val REQUEST_MEDIA_PERMISSION = 4103
+        private const val KEY_TREES = "granted_storage_roots"
     }
 }

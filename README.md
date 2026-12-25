@@ -1,29 +1,43 @@
 # Pakilino Cleaner
 
-A small, privacy-first Android storage utility written in Kotlin.
+A lightweight, privacy-first Android storage analyser and manual cleanup utility written in Kotlin.
 
-## Dependencies
+## Device scan
 
-The application has **no third-party runtime libraries**. The UI, storage overview, folder picker, scanning, and deletion use Android framework APIs. Kotlin and the Android Gradle build tools are required to compile the APK.
+- Scan multiple storage locations that the user has granted through Android's Storage Access Framework.
+- The first device scan requests access to a storage root; additional locations, such as a removable SD card, can be granted separately.
+- Background scanning includes progress reporting, cancellation, and bounded directory/result limits.
+- Reports scanned files and folders, empty folders, inaccessible locations, and whether a scan was truncated.
+- Classifies common media, document, archive, temporary-file, large-file, duplicate, and accessible recycle-bin candidates.
+- Identifies exact duplicate content with SHA-256 for a bounded set of accessible small files.
+- Does not preselect any file for deletion. Every deletion requires review and a separate confirmation.
 
-## Current functionality
+## Backup and application protection
 
-- Shows available and total device storage using Android's StatFs API.
-- Clears only Pakilino Cleaner's own cache after confirmation.
-- Lets the user choose a folder through Android's Storage Access Framework.
-- Scans the chosen folder for a limited set of possible temporary-file names and extensions.
-- Leaves every scan result unselected until the user reviews and selects it.
-- Requires a second confirmation before deletion.
-- Counts only successful document deletions in the result.
+- Protects APK, APKS, XAPK, AAB, and OBB application packages/data from deletion selection.
+- Protects files and folders identified by backup-related names and backup extensions.
+- Items in recognised trash/recycle-bin folders are shown as candidates and still require individual review and confirmation.
+- The app does not silently delete files, application data, or backups.
 
-## Safety and platform limits
+## Android platform limitations
 
-- No root access, accounts, ads, analytics, network access, or background services.
-- Does not access another app's private data or attempt to bypass Android storage protections.
-- Does not request unrestricted all-files access.
-- APKs, duplicates, large files, and ambiguous residual files are not automatically deleted.
-- A file extension is only a clue; users must decide whether a candidate is safe to remove.
-- Some storage providers may restrict listing or deletion. Failed operations are reported as failures.
+This app is not a root/system cleaner and must not claim to scan or clear all Android system caches.
+
+- Android scoped storage and the Storage Access Framework limit access to user-granted locations. Protected Android directories may not be selectable or readable.
+- Internal and removable storage must each be granted if Android exposes them separately. An SD card is not assumed to be available.
+- Ordinary apps cannot directly inspect or clear other apps' private cache directories or application data. This app therefore does not report those caches as scanned or cleared.
+- Android does not provide one universal recycle bin. The scan can identify accessible trash/recycle-bin folders, but cannot empty every app's private trash or Android's protected trash store.
+- App installation packages and backup-related files are protected from deletion selection. Filename-based protection is conservative but cannot guarantee that every user backup has an obvious name; review all candidates.
+- Cloud and removable-storage providers may expose different metadata or deletion capabilities. Inaccessible items and failed operations are reported rather than counted as successful.
+- Internal storage capacity figures describe the data storage volume, not the sum of all app-private storage.
+
+## Privacy and implementation
+
+- Native Kotlin and Android framework APIs.
+- Minimum Android version: Android 8.0 (API 26).
+- No third-party runtime libraries, accounts, ads, analytics, network calls, or automatic cleanup.
+- No root access or unrestricted all-files permission.
+- Storage operations run on a background executor.
 
 ## Build
 
