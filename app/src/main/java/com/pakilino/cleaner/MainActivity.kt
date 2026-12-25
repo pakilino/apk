@@ -72,7 +72,7 @@ class MainActivity : Activity() {
         root.addView(sectionTitle("Device scan"))
         val scanCard = card()
         scanCard.addView(actionButton("Scan device storage") { startScan() })
-        scanCard.addView(actionButton("Add another storage location (SD card)") {
+        scanCard.addView(actionButton("Optional: add another storage location (SD card)") {
             requestStorageAccess(false)
         })
         scanCard.addView(actionButton("Review installed apps") { showInstalledApps() })
@@ -93,15 +93,14 @@ class MainActivity : Activity() {
         root.addView(sectionTitle("Scan status"))
         val statusCard = card()
         statusText = text(
-            if (storageRoots.isEmpty()) "Storage access has not been granted. Start a scan to grant access to the internal-storage root."
-            else "${storageRoots.size} storage location(s) available for scanning.",
+            "Automatic shared-storage scan is available. ${storageRoots.size} optional folder location(s) saved.",
             14, false, 0xFF263445.toInt()
         )
         statusCard.addView(statusText)
         root.addView(statusCard)
 
         root.addView(text(
-            "Android safety limits: this app can scan only locations you grant through Android. It cannot inspect protected system folders or other apps' private cache directories, and it cannot empty every app's recycle bin. Backups and application packages are protected from selection. Inaccessible areas are reported, not counted as clean.",
+            "The scan starts without folder selection using Android's shared-storage index. You may optionally add an SD card or extra folder. Android still restricts protected system folders and other apps' private cache directories; inaccessible areas are reported, not counted as clean.",
             12, false, 0xFF526071.toInt()
         ).apply { setPadding(dp(2), dp(14), dp(2), 0) })
     }
@@ -187,26 +186,27 @@ class MainActivity : Activity() {
 
     private fun startScan() {
         if (scanRunning) return
-        if (storageRoots.isEmpty()) {
-            requestStorageAccess(true)
-            return
-        }
-        cancelled.set(false)
+         cancelled.set(false)
         scanRunning = true
         latestReport = null
         progressBar.visibility = View.VISIBLE
         progressBar.isIndeterminate = true
-        progressText.text = "Preparing full accessible-storage scan…"
-        statusText.text = "Scanning granted storage locations. This may take some time."
+        progressText.text = "Preparing automatic shared-storage scan…"
+        statusText.text = "Scanning accessible shared storage. No folder selection is required."
         val roots = storageRoots
         worker.execute {
             val reports = mutableListOf<ScanReport>()
             try {
+                reports.add(engine.scanSharedStorage({ cancelled.get() }) { progress ->
+                    handler.post {
+                        progressText.text = "Shared storage · Files indexed: ${progress.files}"
+                    }
+                })
                 roots.forEachIndexed { index, tree ->
                     if (cancelled.get()) return@forEachIndexed
                     val report = engine.scan(tree, { cancelled.get() }) { progress ->
                         handler.post {
-                            progressText.text = "Location ${index + 1}/${roots.size} · Folders: ${progress.directories} · Files: ${progress.files}"
+                            progressText.text = "Optional location ${index + 1}/${roots.size} · Folders: ${progress.directories} · Files: ${progress.files}"
                         }
                     }
                     reports.add(report)
@@ -233,7 +233,7 @@ class MainActivity : Activity() {
                 scanRunning = false
                 latestReport = combined
                 progressBar.visibility = View.GONE
-                progressText.text = "Checked ${combined.directoriesVisited} folders and ${combined.filesVisited} files across ${roots.size} location(s)."
+                progressText.text = "Indexed ${combined.filesVisited} shared-storage files and checked ${combined.directoriesVisited} folders in ${roots.size} optional location(s)."
                 val protected = combined.entries.count { it.protectedReason != null }
                 val junk = combined.entries.count { it.possibleJunk }
                 val trash = combined.entries.count { it.category == "Recycle-bin candidates" }
