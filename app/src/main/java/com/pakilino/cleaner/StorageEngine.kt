@@ -271,7 +271,7 @@ class StorageEngine(private val resolver: ContentResolver) {
 
     private fun isTrashDirectory(name: String): Boolean {
         val lower = name.lowercase(Locale.ROOT)
-        return lower in setOf(".trash", "trash", ".trashed", "recycle", "recycle bin", "\\$recycle.bin")
+        return lower in setOf(".trash", "trash", ".trashed", "recycle", "recycle bin", "\$recycle.bin")
     }
 
     private fun protectedFileReason(name: String): String? {
