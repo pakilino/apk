@@ -258,7 +258,7 @@ class MainActivity : Activity() {
             return
         }
         val labels = apps.map {
-            "${it.loadLabel(packageManager)}\\nOpen Android settings to review its storage and cache."
+            "${it.loadLabel(packageManager)}\nOpen Android settings to review its storage and cache."
         }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Installed apps visible to Android (${apps.size})")
