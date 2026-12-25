@@ -45,6 +45,7 @@ class MainActivity : Activity() {
         val isDirectory: Boolean = false
     )
     private data class Child(val uri: Uri, val name: String, val size: Long, val isDirectory: Boolean)
+    private data class ScanNode(val uri: Uri, val depth: Int, val name: String)
     private data class ScanSummary(
         val found: List<Candidate>,
         val directories: Int,
@@ -203,8 +204,8 @@ class MainActivity : Activity() {
         statusText.text = "Scanning the selected folder. You can cancel at any time."
         worker.execute {
             val found = mutableListOf<Candidate>()
-            val queue = ArrayDeque<Pair<Uri, Int>>()
-            queue.add(tree to 0)
+            val queue = ArrayDeque<ScanNode>()
+            queue.add(ScanNode(tree, 0, "Selected folder"))
             var visitedDirs = 0
             var visitedFiles = 0
             var inaccessible = 0
@@ -212,7 +213,9 @@ class MainActivity : Activity() {
             var largeFiles = 0
             try {
                 while (queue.isNotEmpty() && visitedDirs < MAX_DIRECTORIES && found.size < MAX_RESULTS && !cancelScan.get()) {
-                    val (directory, depth) = queue.removeFirst()
+                    val node = queue.removeFirst()
+                    val directory = node.uri
+                    val depth = node.depth
                     if (depth > MAX_DEPTH) continue
                     visitedDirs++
                     val children = try { queryChildren(directory) } catch (_: Exception) {
@@ -225,12 +228,12 @@ class MainActivity : Activity() {
                     }
                     if (children.isEmpty() && directory != tree) {
                         emptyFolders++
-                        found.add(Candidate(directory, "Empty folder", 0L, "Empty folders", true))
+                        found.add(Candidate(directory, node.name, 0L, "Empty folders", true))
                     }
                     for (child in children) {
                         if (cancelScan.get() || found.size >= MAX_RESULTS) break
                         if (child.isDirectory) {
-                            queue.add(child.uri to depth + 1)
+                            queue.add(ScanNode(child.uri, depth + 1, child.name))
                         } else {
                             visitedFiles++
                             val category = classify(child.name)
@@ -346,7 +349,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { addView(container) }
         AlertDialog.Builder(this)
             .setTitle("Review scan results")
-            .setMessage("Results are grouped by type. Nothing is preselected. Personal files are shown for analysis only; select only items you intentionally want to remove.")
+            .setMessage("Results are grouped by type. Nothing is preselected. Personal files may appear in these categories. Select an item only if you deliberately want to remove it.")
             .setView(scroll)
             .setNegativeButton("Close", null)
             .setPositiveButton("Continue") { _, _ -> showSelectionDialog(checks) }
