@@ -63,7 +63,11 @@ class StorageEngine(private val resolver: ContentResolver) {
     }
 
     fun listChildren(parent: Uri): List<FileEntry> {
-        val documentId = DocumentsContract.getDocumentId(parent)
+        val documentId = if (parent.pathSegments.contains("document")) {
+            DocumentsContract.getDocumentId(parent)
+        } else {
+            DocumentsContract.getTreeDocumentId(parent)
+        }
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(parent, documentId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,

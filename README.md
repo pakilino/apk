@@ -20,7 +20,7 @@ A lightweight, privacy-first Android storage utility written in Kotlin.
 - File categories for images, videos, audio, documents, archives, and other files.
 - Possible temporary-file identification based on conservative filename patterns.
 - Large-file identification (100 MiB and above).
-- Exact duplicate detection using SHA-256 for accessible files up to 16 MiB, with a small per-scan hashing cap to limit battery and storage I/O.
+- Exact duplicate detection using SHA-256 for accessible files up to 16 MiB, with at most 24 candidate files hashed per scan to limit battery and storage I/O.
 - Folder browser with name filtering, file metadata, and provider-supported deletion.
 - Manual result selection, a separate deletion confirmation, and success/failure reporting.
 - Modular storage and cache-management classes, without third-party runtime dependencies.
