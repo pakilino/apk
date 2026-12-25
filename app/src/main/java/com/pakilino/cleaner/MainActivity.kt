@@ -142,7 +142,7 @@ class MainActivity : Activity() {
     private fun refreshStorage() {
         try {
             val snapshot = engine.storageSnapshot()
-            storageText.text = "Internal storage volume\nUsed: \${formatBytes(snapshot.used)}\nAvailable: \${formatBytes(snapshot.available)}\nTotal: \${formatBytes(snapshot.total)}"
+            storageText.text = "Internal storage volume\nUsed: ${formatBytes(snapshot.used)}\nAvailable: ${formatBytes(snapshot.available)}\nTotal: ${formatBytes(snapshot.total)}"
         } catch (_: Exception) {
             storageText.text = "Internal storage information is unavailable."
         }
@@ -192,14 +192,14 @@ class MainActivity : Activity() {
             val report = try {
                 engine.scan(tree, { cancelled.get() }) { progress ->
                     handler.post {
-                        progressText.text = "Folders: \${progress.directories} · Files: \${progress.files}"
+                        progressText.text = "Folders: ${progress.directories} · Files: ${progress.files}"
                     }
                 }
             } catch (error: Exception) {
                 handler.post {
                     scanRunning = false
                     progressBar.visibility = View.GONE
-                    statusText.text = "Scan could not finish: \${error.message ?: "storage provider error"}"
+                    statusText.text = "Scan could not finish: ${error.message ?: "storage provider error"}"
                 }
                 return@execute
             }
@@ -207,11 +207,16 @@ class MainActivity : Activity() {
                 scanRunning = false
                 latestReport = report
                 progressBar.visibility = View.GONE
-                progressText.text = "Checked \${report.directoriesVisited} folders and \${report.filesVisited} files."
+                progressText.text = "Checked ${report.directoriesVisited} folders and ${report.filesVisited} files."
+                val categorySummary = report.entries.groupBy { it.category }.entries
+                    .sortedBy { it.key }
+                    .take(6)
+                    .joinToString(" · ") { (category, items) -> "$category: ${items.size}" }
                 statusText.text = buildString {
                     append(if (report.cancelled) "Scan cancelled. " else "Scan complete. ")
-                    append("\${report.entries.size} items found; \${report.emptyDirectories} empty folders; ")
-                    append("\${report.duplicateFiles} duplicate-file entries; \${report.inaccessibleDirectories} inaccessible folders.")
+                    append("${report.entries.size} items found; ${report.emptyDirectories} empty folders; ")
+                    append("${report.duplicateFiles} duplicate-file entries; ${report.inaccessibleDirectories} inaccessible folders.")
+                    if (categorySummary.isNotBlank()) append(" Categories: $categorySummary.")
                     if (report.truncated) append(" Scan limit reached; results may be incomplete.")
                 }
             }
@@ -252,7 +257,7 @@ class MainActivity : Activity() {
                 if (!entry.canDelete) add("not deletable by provider")
             }
             val line = if (entry.isDirectory) entry.name else
-                "\${entry.name} · \${formatBytes(entry.size)}" +
+                "${entry.name} · ${formatBytes(entry.size)}" +
                     if (annotations.isEmpty()) "" else "\n" + annotations.joinToString(" · ")
             val check = CheckBox(this).apply {
                 text = line
@@ -266,7 +271,7 @@ class MainActivity : Activity() {
         }
         val scroll = ScrollView(this).apply { addView(container) }
         AlertDialog.Builder(this)
-            .setTitle("Review \${sorted.size} scan items")
+            .setTitle("Review ${sorted.size} scan items")
             .setMessage("Nothing is selected automatically. Photos, videos, documents, archives, and other personal files may appear. Select only items you intentionally want to delete.")
             .setView(scroll)
             .setNegativeButton("Close", null)
@@ -284,7 +289,7 @@ class MainActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("Confirm deletion")
-            .setMessage("Delete \${selected.size} selected item(s)? This may not be reversible.")
+            .setMessage("Delete ${selected.size} selected item(s)? This may not be reversible.")
             .setNegativeButton("Keep items", null)
             .setPositiveButton("Delete") { _, _ -> deleteSelected(selected) }
             .show()
@@ -307,7 +312,7 @@ class MainActivity : Activity() {
             }
             handler.post {
                 latestReport = null
-                statusText.text = "Deletion report: $deleted removed, $failed failed. Estimated size represented by successful removals: \${formatBytes(bytes)}."
+                statusText.text = "Deletion report: $deleted removed, $failed failed. Estimated size represented by successful removals: ${formatBytes(bytes)}."
                 refreshStorage()
             }
         }
@@ -320,16 +325,16 @@ class MainActivity : Activity() {
                     compareBy<FileEntry> { !it.isDirectory }.thenBy { it.name.lowercase(Locale.ROOT) }
                 )
             } catch (error: Exception) {
-                handler.post { statusText.text = "Could not open folder: \${error.message ?: "access unavailable"}" }
+                handler.post { statusText.text = "Could not open folder: ${error.message ?: "access unavailable"}" }
                 return@execute
             }
             handler.post {
                 val labels = items.map {
                     (if (it.isDirectory) "[Folder] " else "[File] ") + it.name +
-                        if (it.isDirectory) "" else " · \${formatBytes(it.size)}"
+                        if (it.isDirectory) "" else " · ${formatBytes(it.size)}"
                 }.toTypedArray()
                 val dialog = AlertDialog.Builder(this)
-                    .setTitle(title + " · \${items.size} items")
+                    .setTitle(title + " · ${items.size} items")
                     .setItems(labels) { _, which ->
                         val chosen = items[which]
                         if (chosen.isDirectory) browseFolder(chosen.uri, chosen.name)
@@ -362,10 +367,10 @@ class MainActivity : Activity() {
     private fun showFolderList(items: List<FileEntry>, title: String) {
         val labels = items.map {
             (if (it.isDirectory) "[Folder] " else "[File] ") + it.name +
-                if (it.isDirectory) "" else " · \${formatBytes(it.size)}"
+                if (it.isDirectory) "" else " · ${formatBytes(it.size)}"
         }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle(title + " · \${items.size} items")
+            .setTitle(title + " · ${items.size} items")
             .setItems(labels) { _, which ->
                 val chosen = items[which]
                 if (chosen.isDirectory) browseFolder(chosen.uri, chosen.name) else showFileDetails(chosen)
@@ -375,7 +380,7 @@ class MainActivity : Activity() {
     }
 
     private fun showFileDetails(entry: FileEntry) {
-        val message = "Name: \${entry.name}\nType: \${entry.mimeType}\nSize: \${formatBytes(entry.size)}\nDeletion supported: \${if (entry.canDelete) "Yes" else "No"}"
+        val message = "Name: ${entry.name}\nType: ${entry.mimeType}\nSize: ${formatBytes(entry.size)}\nDeletion supported: ${if (entry.canDelete) "Yes" else "No"}"
         val builder = AlertDialog.Builder(this)
             .setTitle("File details")
             .setMessage(message)
