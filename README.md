@@ -29,7 +29,7 @@ A lightweight, privacy-first Android storage utility written in Kotlin.
 
 - Scan classifications are suggestions. A filename or extension does not prove that a file is safe to delete.
 - Nothing is preselected for deletion. Photos, videos, documents, archives, and duplicate copies require deliberate user selection.
-- Duplicate detection identifies byte-identical content only when the storage provider allows reading the files. Hashing is skipped for files larger than 256 MiB.
+- Duplicate detection identifies byte-identical content only when the storage provider allows reading the files. Hashing is skipped for files larger than 16 MiB.
 - Large files are identified, never automatically removed.
 - Empty folders are identified, but deletion remains manual and depends on provider support.
 - The app clears only its own cache. Android does not permit an ordinary app to silently clear other apps' private caches or data.

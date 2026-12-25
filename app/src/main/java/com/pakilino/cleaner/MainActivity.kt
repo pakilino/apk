@@ -404,8 +404,9 @@ class MainActivity : Activity() {
         worker.execute {
             val result = cacheManager.clearOwnCache()
             handler.post {
-                statusText.text = (if (result.complete) "App cache cleared. " else "Some cache files could not be removed. ") +
-                    "Verified cache-size reduction: ${formatBytes(result.bytesReduced)}."
+                statusText.text = (if (result.complete) "App cache cleared. " else "Cache clearing or size verification was incomplete. ") +
+                    (if (result.complete) "Verified cache-size reduction: " else "Measured cache-size reduction: ") +
+                    "${formatBytes(result.bytesReduced)}."
                 refreshStorage()
             }
         }

@@ -80,13 +80,16 @@ class StorageEngine(private val resolver: ContentResolver) {
         resolver.query(childrenUri, projection, null, null, null)?.use { cursor: Cursor ->
             val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
             val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            val sizeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_SIZE)
+            // COLUMN_SIZE is optional in the Storage Access Framework contract.
+            // Providers that omit it must not make an otherwise readable folder fail.
+            val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
             val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
             val flagsCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_FLAGS)
             while (cursor.moveToNext()) {
                 val id = cursor.getString(idCol) ?: continue
                 val name = cursor.getString(nameCol) ?: "Unnamed item"
-                val size = if (cursor.isNull(sizeCol)) 0L else cursor.getLong(sizeCol).coerceAtLeast(0)
+                val size = if (sizeCol < 0 || cursor.isNull(sizeCol)) 0L
+                    else cursor.getLong(sizeCol).coerceAtLeast(0)
                 val mime = cursor.getString(mimeCol) ?: "application/octet-stream"
                 val flags = if (flagsCol >= 0 && !cursor.isNull(flagsCol)) cursor.getInt(flagsCol) else 0
                 val directory = mime == DocumentsContract.Document.MIME_TYPE_DIR

@@ -10,21 +10,51 @@ data class CacheClearResult(val bytesBefore: Long, val bytesAfter: Long, val com
 class CacheManager(private val cacheDirectory: File) {
     fun clearOwnCache(): CacheClearResult {
         val before = directorySize(cacheDirectory)
-        val complete = deleteContents(cacheDirectory)
+        val deletionComplete = deleteContents(cacheDirectory)
         val after = directorySize(cacheDirectory)
-        return CacheClearResult(before, after, complete)
+        return CacheClearResult(
+            bytesBefore = before.bytes,
+            bytesAfter = after.bytes,
+            complete = before.complete && deletionComplete && after.complete
+        )
     }
 
-    private fun directorySize(directory: File): Long {
+    private data class SizeResult(val bytes: Long, val complete: Boolean)
+
+    private fun directorySize(directory: File): SizeResult {
+        if (!directory.exists()) return SizeResult(0L, true)
+        if (!directory.isDirectory) return SizeResult(0L, false)
+
         var total = 0L
-        directory.walkTopDown().forEach { if (it.isFile) total += it.length() }
-        return total
+        var complete = true
+        val children = directory.listFiles()
+        if (children == null) return SizeResult(0L, false)
+
+        for (file in children) {
+            if (file.isDirectory) {
+                val nested = directorySize(file)
+                total += nested.bytes
+                if (!nested.complete) complete = false
+            } else if (file.isFile) {
+                val length = file.length()
+                if (length < 0L) complete = false else total += length
+            }
+        }
+        return SizeResult(total, complete)
     }
 
     private fun deleteContents(directory: File): Boolean {
+        if (!directory.exists()) return true
+        if (!directory.isDirectory) return false
+
+        val children = directory.listFiles() ?: return false
         var success = true
-        directory.listFiles()?.forEach { file ->
-            val removed = if (file.isDirectory) deleteContents(file) && file.delete() else file.delete()
+        for (file in children) {
+            val removed = if (file.isDirectory) {
+                deleteContents(file) && file.delete()
+            } else {
+                file.delete()
+            }
             if (!removed && file.exists()) success = false
         }
         return success
