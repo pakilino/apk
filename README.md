@@ -2,28 +2,29 @@
 
 A small, privacy-first Android storage utility written in Kotlin.
 
-## Dependencies
+## Features
 
-The application has **no third-party runtime libraries**. The UI, storage overview, folder picker, scanning, and deletion use Android framework APIs. Kotlin and the Android Gradle build tools are required to compile the APK.
-
-## Current functionality
-
-- Shows available and total device storage using Android's StatFs API.
+- Displays internal storage available, used, and total capacity.
 - Clears only Pakilino Cleaner's own cache after confirmation.
-- Lets the user choose a folder through Android's Storage Access Framework.
-- Scans the chosen folder for a limited set of possible temporary-file names and extensions.
-- Leaves every scan result unselected until the user reviews and selects it.
-- Requires a second confirmation before deletion.
-- Counts only successful document deletions in the result.
+- Lets the user grant access to a folder using Android's Storage Access Framework.
+- Scans the selected folder off the main thread, with progress text and cancellation.
+- Identifies possible temporary files, empty folders, and files at least 100 MB.
+- Groups accessible images, videos, and documents in scan results for review.
+- Uses bounded traversal (maximum depth, directory count, and result count) to protect device responsiveness.
+- Requires manual selection and a second confirmation before deletion.
+- Reports successful and failed deletions separately.
+- Requires no third-party runtime libraries, accounts, ads, analytics, or network access.
 
-## Safety and platform limits
+## Safety and Android limitations
 
-- No root access, accounts, ads, analytics, network access, or background services.
-- Does not access another app's private data or attempt to bypass Android storage protections.
-- Does not request unrestricted all-files access.
-- APKs, duplicates, large files, and ambiguous residual files are not automatically deleted.
-- A file extension is only a clue; users must decide whether a candidate is safe to remove.
-- Some storage providers may restrict listing or deletion. Failed operations are reported as failures.
+- Scan classifications are suggestions. A file extension does not prove that a file is safe to delete.
+- Nothing is preselected. Review every item before selecting it for deletion.
+- The app does not automatically delete APKs, duplicates, photos, videos, documents, or other personal files.
+- The app cannot clear another app's private cache or system files, and does not attempt to bypass Android storage protections.
+- No root access or unrestricted all-files permission is requested.
+- The scan only sees content exposed by the folder provider and the folder access the user grants. Inaccessible folders are reported; results may be incomplete.
+- Large-file detection is based on the file size reported by the selected storage provider.
+- Internal storage figures are obtained from Android's data storage volume; they are not a breakdown of every app's storage use.
 
 ## Build
 
